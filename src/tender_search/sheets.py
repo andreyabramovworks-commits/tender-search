@@ -1,4 +1,5 @@
 import re
+import logging
 import time
 from datetime import UTC, date, datetime, timedelta
 from urllib.parse import quote, urlencode
@@ -8,6 +9,9 @@ from google.auth.transport.requests import AuthorizedSession
 from google.oauth2.service_account import Credentials
 
 from .model import HEADERS, sheet_row
+
+
+LOG = logging.getLogger("tender-search")
 
 
 class SheetsError(RuntimeError):
@@ -793,20 +797,18 @@ class GoogleSheets:
         sheet = sheet or self.target_sheet("AI-анализ", create=False)
         if not sheet:
             return
-        requests = []
-        for row_number, row in enumerate(self.values("'AI-анализ'!A2:A1000"), start=2):
-            if not row or not str(row[0]).strip():
-                continue
-            requests.append({"updateCells": {
-                "range": {"sheetId": sheet["sheetId"], "startRowIndex": row_number - 1,
-                          "endRowIndex": row_number, "startColumnIndex": 3, "endColumnIndex": 4},
-                "rows": [{"values": [{"userEnteredFormat": {
-                    "numberFormat": {"type": "NUMBER", "pattern": "#,##0.##"},
-                }}]}],
-                "fields": "userEnteredFormat.numberFormat",
-            }})
-        for offset in range(0, len(requests), 100):
-            self.request(":batchUpdate", "POST", {"requests": requests[offset:offset + 100]})
+        # Formatting an entire column is equivalent to formatting every
+        # occupied price cell, but avoids a slow 1,000-row read on each queue
+        # refresh.  That read was the most frequent source of a transient
+        # Sheets timeout after the daily search.
+        self.request(":batchUpdate", "POST", {"requests": [{"repeatCell": {
+            "range": {"sheetId": sheet["sheetId"], "startRowIndex": 1,
+                      "endRowIndex": 1000, "startColumnIndex": 3, "endColumnIndex": 4},
+            "cell": {"userEnteredFormat": {
+                "numberFormat": {"type": "NUMBER", "pattern": "#,##0.##"},
+            }},
+            "fields": "userEnteredFormat.numberFormat",
+        }}]})
 
     def normalize_ai_price_values(self):
         """Convert legacy text prices in the manager copy without touching formulas."""
@@ -1590,22 +1592,28 @@ class GoogleSheets:
         sheet = self.target_sheet("AI-анализ", create=False)
         if not sheet:
             return
-        rows = self.values("'AI-анализ'!S2:S1000")
-        requests = []
-        for row_index, row in enumerate(rows, start=1):
-            value = row[0] if row else ""
-            if not value or not URL_PATTERN.search(str(value)):
-                continue
-            text, runs = compact_link_text(value)
-            requests.append({"updateCells": {
-                "range": {"sheetId": sheet["sheetId"], "startRowIndex": row_index,
-                          "endRowIndex": row_index + 1, "startColumnIndex": 18, "endColumnIndex": 19},
-                "rows": [{"values": [{"userEnteredValue": {"stringValue": text}, "textFormatRuns": runs}]}],
-                "fields": "userEnteredValue,textFormatRuns",
-            }})
-        for offset in range(0, len(requests), 100):
-            if requests[offset:offset + 100]:
-                self.request(":batchUpdate", "POST", {"requests": requests[offset:offset + 100]})
+        try:
+            rows = self.values("'AI-анализ'!S2:S1000")
+            requests = []
+            for row_index, row in enumerate(rows, start=1):
+                value = row[0] if row else ""
+                if not value or not URL_PATTERN.search(str(value)):
+                    continue
+                text, runs = compact_link_text(value)
+                requests.append({"updateCells": {
+                    "range": {"sheetId": sheet["sheetId"], "startRowIndex": row_index,
+                              "endRowIndex": row_index + 1, "startColumnIndex": 18, "endColumnIndex": 19},
+                    "rows": [{"values": [{"userEnteredValue": {"stringValue": text}, "textFormatRuns": runs}]}],
+                    "fields": "userEnteredValue,textFormatRuns",
+                }})
+            for offset in range(0, len(requests), 100):
+                if requests[offset:offset + 100]:
+                    self.request(":batchUpdate", "POST", {"requests": requests[offset:offset + 100]})
+        except SheetsError as error:
+            # Link shortening is presentation-only.  Preserve the published
+            # evidence text and let the next refresh retry it instead of
+            # failing the document registry or the AI queue.
+            LOG.warning("AI document-link formatting deferred: %s", error)
 
     def _sync_tab(self, title, records, managed_ids):
         sheet = self.target_sheet(title, create=True)
