@@ -15,7 +15,7 @@ from .classification import DIRECT, NON_TARGET, PARTNER, classify, deduplicate_r
 from .config import Settings
 from .db import Store
 from .drive import DriveArchive, DriveError
-from .sheets import GoogleSheets
+from .sheets import GoogleSheets, SheetsError
 from .source import SourceError, TenderLand
 
 LOG = logging.getLogger("tender-search")
@@ -296,15 +296,22 @@ def refresh_without_search(settings):
         client = TenderLand(settings)
         try:
             client.login()
-            summary["documents"] = discover_and_sync_documents(
-                store,
-                sheets,
-                client,
-                active_direct,
-                reference["rules"],
-                registry_records=all_direct,
-                minimum_hours=minimum_hours,
-            )
+            try:
+                summary["documents"] = discover_and_sync_documents(
+                    store,
+                    sheets,
+                    client,
+                    active_direct,
+                    reference["rules"],
+                    registry_records=all_direct,
+                    minimum_hours=minimum_hours,
+                )
+            except SheetsError as error:
+                # A transient publication failure must not leave fresh direct
+                # tenders outside the analyst queue.  The document timer will
+                # publish their links on its next successful pass.
+                LOG.error("Document registry update failed; continuing with AI queue: %s", error)
+                summary["documents"] = {"error": type(error).__name__}
         finally:
             client.close()
         summary["ai_analysis"] = sheets.clean_ai_analysis(
@@ -460,16 +467,23 @@ def run(settings, args):
                 minimum_hours = getattr(settings, "min_remaining_hours", 24)
                 all_direct = direct_records(current_records, reference["rules"])
                 active_records = [record for record in all_direct if has_time_to_bid(record, minimum_hours)]
-                summary["documents"] = discover_and_sync_documents(
-                    store,
-                    sheets,
-                    client,
-                    active_records,
-                    reference["rules"],
-                    archive_limit=0,
-                    registry_records=all_direct,
-                    minimum_hours=minimum_hours,
-                )
+                try:
+                    summary["documents"] = discover_and_sync_documents(
+                        store,
+                        sheets,
+                        client,
+                        active_records,
+                        reference["rules"],
+                        archive_limit=0,
+                        registry_records=all_direct,
+                        minimum_hours=minimum_hours,
+                    )
+                except SheetsError as error:
+                    # Keep the AI queue complete even when Google Sheets
+                    # temporarily rejects the document-registry publication.
+                    # The scheduled archive pass retries documents later.
+                    LOG.error("Document registry update failed; continuing with AI queue: %s", error)
+                    summary["documents"] = {"error": type(error).__name__}
                 # Keep the AI sheet as a complete, compact queue of the
                 # current direct tenders.  This also refreshes the automatic
                 # TenderLand fields and `Документы!F` links before the 09:20
