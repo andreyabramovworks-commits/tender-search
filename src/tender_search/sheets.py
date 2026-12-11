@@ -401,7 +401,11 @@ class GoogleSheets:
                     "data": [{"range": f"'AI-анализ'!A{start}:U{end}", "values": additions}],
                 },
             )
-        target.normalize_ai_price_values()
+        # New and refreshed rows above already receive numeric prices.  Do
+        # not rescan 1,000 manager rows on every scheduled sync merely to
+        # repair legacy text prices: that read can time out and previously
+        # prevented new AI decisions from reaching managers.
+        target.format_ai_price_column()
         target.format_ai_document_links()
         target_perspectives = target.sync_perspective_register()
         visibility = target.sync_manager_ai_visibility(source_rows)
