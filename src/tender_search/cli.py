@@ -206,6 +206,50 @@ def archive_documents(store, records, settings, limit=None):
     return {"archived": archived}
 
 
+def cleanup_expired_drive_archives(store, settings, current_time=None):
+    """Permanently remove Drive files for tenders whose submission is over.
+
+    The registry itself is kept as an audit trail; only its Drive copy links
+    are cleared after a successful deletion.  Unknown deadlines are retained.
+    """
+    current_time = current_time or datetime.now(UTC)
+    expired_ids = set()
+    for record in store.records():
+        value = str(record.get("deadline_at") or "").strip()
+        if not value:
+            continue
+        try:
+            deadline = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            if deadline.tzinfo is None:
+                deadline = deadline.replace(tzinfo=ZoneInfo("Europe/Moscow"))
+            if deadline.astimezone(UTC) <= current_time.astimezone(UTC):
+                expired_ids.add(str(record["id"]))
+        except ValueError:
+            continue
+    rows = [
+        row for row in store.documents(list(expired_ids))
+        if row.get("archive_url")
+    ]
+    result = DriveArchive(settings).delete_archived_files(
+        [row["archive_url"] for row in rows]
+    )
+    deleted_ids = set(result["deleted"])
+    removed_rows = 0
+    for row in rows:
+        archive_url = str(row["archive_url"])
+        if any(file_id in archive_url for file_id in deleted_ids):
+            store.set_archive_result(
+                row["tender_id"], row["url"], None, "expired_deleted"
+            )
+            removed_rows += 1
+    return {
+        "expired_tenders": len(expired_ids),
+        "drive_files_deleted": len(result["deleted"]),
+        "registry_rows_cleared": removed_rows,
+        "failed": result["failed"],
+    }
+
+
 def discover_and_sync_documents(
     store, sheets, client, records, rules, archive_limit=None, registry_records=None, minimum_hours=24
 ):
@@ -593,6 +637,10 @@ def main():
     cleanup.add_argument("--id", required=True, help="Tender ID whose prior Office XML artefacts will be moved to Drive trash")
     duplicates = sub.add_parser("cleanup-drive-duplicates")
     duplicates.add_argument("--folder-id", required=True, help="Google Drive tender folder whose exact-name duplicates will be moved to trash")
+    sub.add_parser(
+        "cleanup-expired-drive-archives",
+        help="Permanently delete Drive copies only for tenders whose submission deadline has passed",
+    )
     sub.add_parser("validate-keywords")
     probe = sub.add_parser("probe")
     probe.add_argument("--query", default="строит++лес")
@@ -661,6 +709,9 @@ def main():
     wait_seconds = 30 * 60 if args.command == "archive-documents" and args.wait_for_lock else 0
     store = open_store(settings.database_url, wait_seconds=wait_seconds)
     try:
+        if args.command == "cleanup-expired-drive-archives":
+            print(json.dumps(cleanup_expired_drive_archives(store, settings), ensure_ascii=False))
+            return 0
         if args.command == "status":
             print(json.dumps(store.status(), ensure_ascii=False, indent=2))
         elif args.command == "sync":

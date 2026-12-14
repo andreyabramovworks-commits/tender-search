@@ -3,8 +3,8 @@
 import hashlib
 import io
 import json
-import mimetypes
 import re
+import mimetypes
 import uuid
 import zipfile
 from datetime import UTC, datetime
@@ -206,6 +206,26 @@ class DriveArchive:
                 self.request("PATCH", self.base + "/files/" + duplicate["id"], json={"trashed": True})
                 removed += 1
         return removed
+
+    def delete_archived_files(self, archive_urls):
+        """Permanently remove known Drive copies and return per-file failures.
+
+        This is deliberately URL-driven: callers pass only archive URLs already
+        stored in the tender registry, never a broad Drive search.
+        """
+        file_ids = set()
+        for url in archive_urls:
+            match = re.search(r"/(?:file|document|spreadsheets)/d/([^/?]+)", str(url or ""))
+            if match:
+                file_ids.add(match.group(1))
+        deleted, failed = [], []
+        for file_id in sorted(file_ids):
+            try:
+                self.request("DELETE", self.base + "/files/" + file_id)
+                deleted.append(file_id)
+            except DriveError as error:
+                failed.append({"file_id": file_id, "error": str(error)})
+        return {"deleted": deleted, "failed": failed}
 
     def download(self, url):
         """Download an attachment and resolve a public download landing page."""
