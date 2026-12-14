@@ -224,6 +224,12 @@ class DriveArchive:
                 self.request("DELETE", self.base + "/files/" + file_id)
                 deleted.append(file_id)
             except DriveError as error:
+                # A missing Drive object already consumes no storage.  Treat
+                # it as removed so an obsolete registry link is not retried
+                # forever on every cleanup pass.
+                if "HTTP 404" in str(error):
+                    deleted.append(file_id)
+                    continue
                 failed.append({"file_id": file_id, "error": str(error)})
         return {"deleted": deleted, "failed": failed}
 
