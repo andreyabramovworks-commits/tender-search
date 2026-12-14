@@ -1008,18 +1008,27 @@ class GoogleSheets:
         return {"keywords": keywords, "rules": rules}
 
     def _write_operator_help(self):
-        """Keep the private operator-panel access instructions beside rules."""
+        """Keep the private operator-panel access instructions beside rules.
+
+        This is only a convenience note for an operator.  In some workbooks
+        the reference sheet is protected while the working queue sheets remain
+        editable for the service account.  A protected note must never stop
+        the collection, document registry, or AI queue from running.
+        """
         rows = [
             ["Панель управления"],
             ["Адрес в браузере", "http://localhost:18091"],
             ["PowerShell-команда", 'ssh -i "C:\\Users\\Andrey\\Documents\\ChatGPT\\Скрипт для тендоров\\.secrets\\server_ed25519" -L 18091:127.0.0.1:18091 codex-rtm@62.109.6.159'],
             ["Как открыть", "Запустить команду, не закрывать окно PowerShell, затем открыть адрес выше."],
         ]
-        self.request(
-            "/values/" + quote("'Справочник'!K1:L4", safe="") + "?valueInputOption=RAW",
-            "PUT",
-            {"values": rows},
-        )
+        try:
+            self.request(
+                "/values/" + quote("'Справочник'!K1:L4", safe="") + "?valueInputOption=RAW",
+                "PUT",
+                {"values": rows},
+            )
+        except SheetsError as error:
+            LOG.warning("Operator help note was not updated: %s", error)
 
     def _write_reference(self, defaults):
         sheet = self.target_sheet("Справочник", create=True)
