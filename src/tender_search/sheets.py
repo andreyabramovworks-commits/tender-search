@@ -221,10 +221,19 @@ class GoogleSheets:
             default=1,
         )
 
-    def populated_values(self, sheet_prefix, last_column, max_rows=1000):
-        """Read a populated register without the unused tail of its grid."""
-        last_row = self.populated_row_count(sheet_prefix, max_rows=max_rows)
-        return self.values(f"{sheet_prefix}!A1:{last_column}{last_row}")
+    def populated_values(self, sheet_prefix, last_column, max_rows=500):
+        """Read one bounded operating register request, without its grid tail.
+
+        One small response is more reliable than a preliminary ID-column read
+        followed by a second request: Google Sheets can temporarily time out
+        either request, while values.get naturally omits trailing empty rows.
+        """
+        rows = self.values(f"{sheet_prefix}!A1:{last_column}{max_rows}")
+        if len(rows) == max_rows and rows[-1] and str(rows[-1][0]).strip():
+            raise SheetsError(
+                f"{sheet_prefix} reached the safe {max_rows}-row sync limit; increase the limit explicitly"
+            )
+        return rows
 
     def manager_names(self):
         """Read the editable manager list from the reference tab.
