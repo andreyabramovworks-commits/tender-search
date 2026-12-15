@@ -197,6 +197,25 @@ class GoogleSheets:
     def values(self, a1):
         return self.request("/values/" + quote(a1, safe="")).get("values", [])
 
+    def populated_row_count(self, sheet_prefix, max_rows=1000):
+        """Return the last row with a TenderLand ID in column A.
+
+        Reading a whole 1,000-row, 21-column register is unnecessarily heavy
+        once the sheet accumulates rich text and links.  A tiny ID-column read
+        lets callers request only the used portion of the operating registers.
+        """
+        rows = self.values(f"{sheet_prefix}!A1:A{max_rows}")
+        return max(
+            (number for number, row in enumerate(rows, start=1)
+             if row and str(row[0]).strip()),
+            default=1,
+        )
+
+    def populated_values(self, sheet_prefix, last_column, max_rows=1000):
+        """Read a populated register without the unused tail of its grid."""
+        last_row = self.populated_row_count(sheet_prefix, max_rows=max_rows)
+        return self.values(f"{sheet_prefix}!A1:{last_column}{last_row}")
+
     def manager_names(self):
         """Read the editable manager list from the reference tab.
 
@@ -207,7 +226,7 @@ class GoogleSheets:
         """
         if not self.target_sheet("Справочник", create=False):
             return MANAGER_NAMES
-        rows = self.values("'Справочник'!H1:H1000")
+        rows = self.values("'Справочник'!H1:H100")
         heading = next(
             (index for index, row in enumerate(rows) if row and str(row[0]).strip() == "Менеджеры"),
             None,
@@ -237,7 +256,7 @@ class GoogleSheets:
         # Apply the current manager dropdown choices to the source sheet too;
         # its header may predate a newly introduced decision.
         self.ensure_ai_analysis()
-        source_rows = self.values("'AI-анализ'!A1:U1000")
+        source_rows = self.populated_values("'AI-анализ'", "U")
         if not source_rows or source_rows[0] != AI_ANALYSIS_HEADERS:
             raise SheetsError("Source AI analysis headers differ; refusing manager sync")
         self.ensure_prospective_format()
@@ -248,7 +267,7 @@ class GoogleSheets:
         target = GoogleSheets(self.settings, session=self.session, spreadsheet_id=target_id)
         target._ensure_manager_ai_layout(manager_names)
         target.ensure_crm_status_column()
-        target_rows = target.values("'AI-анализ'!A1:U1000")
+        target_rows = target.populated_values("'AI-анализ'", "U")
         if not target_rows or target_rows[0] != AI_ANALYSIS_HEADERS:
             raise SheetsError("Manager AI analysis headers differ; refusing manager sync")
         # The manager workbook is deliberately narrower: it contains only
@@ -480,7 +499,7 @@ class GoogleSheets:
         lost or become detached from its TenderLand ID.
         """
         if source_rows is None:
-            source_rows = self.values("'AI-анализ'!A1:U1000")
+            source_rows = self.populated_values("'AI-анализ'", "U")
         if not source_rows or source_rows[0] != AI_ANALYSIS_HEADERS:
             raise SheetsError("Source AI analysis headers differ; refusing manager visibility sync")
         target_id = self.settings.manager_spreadsheet_id
@@ -492,7 +511,7 @@ class GoogleSheets:
         sheet = target.target_sheet("AI-анализ", create=False)
         if not sheet:
             raise SheetsError("Manager workbook has no AI-анализ sheet")
-        target_rows = target.values("'AI-анализ'!A1:U1000")
+        target_rows = target.populated_values("'AI-анализ'", "U")
         if not target_rows or target_rows[0] != AI_ANALYSIS_HEADERS:
             raise SheetsError("Manager AI analysis headers differ; refusing visibility sync")
         source_by_id = {
@@ -540,13 +559,13 @@ class GoogleSheets:
         AI queue.  The source AI sheet remains the place where managers make
         their decisions; this tab is a read-only historical collection.
         """
-        source_rows = source_rows or self.values("'AI-анализ'!A1:U1000")
+        source_rows = source_rows or self.populated_values("'AI-анализ'", "U")
         if not source_rows or source_rows[0] != AI_ANALYSIS_HEADERS:
             raise SheetsError("AI analysis headers differ; refusing prospect sync")
 
         sheet = self.target_sheet(PERSPECTIVE_SHEET_TITLE, create=True)
         prefix = "'" + PERSPECTIVE_SHEET_TITLE.replace("'", "''") + "'"
-        current_rows = self.values(prefix + "!A1:U1000")
+        current_rows = self.populated_values(prefix, "U")
         is_new = not current_rows or not any(current_rows[0])
         if not is_new and current_rows[0] != AI_ANALYSIS_HEADERS:
             raise SheetsError("Prospect register headers differ; refusing to overwrite")
@@ -1433,7 +1452,7 @@ class GoogleSheets:
             if str(tender_id).strip()
         ))
         retained_id_set = set(retained_ids)
-        rows = self.values("'AI-анализ'!A1:U1000")
+        rows = self.populated_values("'AI-анализ'", "U")
         if rows and any(rows[0]) and rows[0] != AI_ANALYSIS_HEADERS:
             raise SheetsError("AI analysis headers differ; refusing to delete rows")
         kept_ids, removal_rows = set(), []

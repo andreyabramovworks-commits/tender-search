@@ -533,10 +533,18 @@ def run(settings, args):
                 # TenderLand fields and `Документы!F` links before the 09:20
                 # AI review starts.
                 LOG.info("PANEL_STAGE|6|6|Обновление очереди AI-анализа")
-                summary["ai_analysis"] = sheets.clean_ai_analysis(
-                    tender_ids=[record["id"] for record in active_records],
-                    retained_ids=[record["id"] for record in all_direct],
-                )
+                try:
+                    summary["ai_analysis"] = sheets.clean_ai_analysis(
+                        tender_ids=[record["id"] for record in active_records],
+                        retained_ids=[record["id"] for record in all_direct],
+                    )
+                except SheetsError as error:
+                    # Collection and distribution have already succeeded.  A
+                    # temporary Sheets timeout must not mark the whole daily
+                    # search as failed or discard its tender results.  The
+                    # next queue refresh retries this isolated publication.
+                    LOG.error("AI queue update failed; retaining search results: %s", error)
+                    summary["ai_analysis"] = {"error": type(error).__name__}
             summary["synced"] = True
     except Exception as error:
         # No credential-bearing response bodies/tracebacks in routine logs.
