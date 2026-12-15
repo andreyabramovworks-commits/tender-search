@@ -13,6 +13,12 @@ from .model import HEADERS, sheet_row
 
 LOG = logging.getLogger("tender-search")
 
+# A Sheets outage must not monopolise the single Tender Search lock for several
+# minutes.  Scheduled tasks retry on their next interval; these bounded retries
+# are enough for ordinary transient connection resets.
+SHEETS_REQUEST_ATTEMPTS = 3
+SHEETS_REQUEST_TIMEOUT_SECONDS = 20
+
 
 class SheetsError(RuntimeError):
     pass
@@ -173,18 +179,21 @@ class GoogleSheets:
         self.base = "https://sheets.googleapis.com/v4/spreadsheets/" + self.spreadsheet_id
 
     def request(self, path="", method="GET", data=None, retry=True):
-        for attempt in range(5 if retry else 1):
+        attempts = SHEETS_REQUEST_ATTEMPTS if retry else 1
+        for attempt in range(attempts):
             try:
-                response = self.session.request(method, self.base + path, json=data, timeout=45)
+                response = self.session.request(
+                    method, self.base + path, json=data, timeout=SHEETS_REQUEST_TIMEOUT_SECONDS
+                )
             except Exception as error:
-                if not retry or attempt == 4:
+                if not retry or attempt == attempts - 1:
                     raise SheetsError("Google Sheets network/auth error") from error
                 time.sleep(2**attempt)
                 continue
             if response.status_code < 400:
                 return response.json()
             if response.status_code == 429 or response.status_code >= 500:
-                if retry and attempt < 4:
+                if retry and attempt < attempts - 1:
                     time.sleep(2**attempt)
                     continue
             detail = response.text[:500].replace("\n", " ")
