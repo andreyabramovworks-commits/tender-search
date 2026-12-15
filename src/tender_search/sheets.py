@@ -177,6 +177,7 @@ class GoogleSheets:
             session = AuthorizedSession(credentials)
         self.session = session
         self.base = "https://sheets.googleapis.com/v4/spreadsheets/" + self.spreadsheet_id
+        self._manager_names_cache = None
 
     def request(self, path="", method="GET", data=None, retry=True):
         attempts = SHEETS_REQUEST_ATTEMPTS if retry else 1
@@ -233,9 +234,20 @@ class GoogleSheets:
         next refresh.  The built-in list is only a safe fallback for an older
         workbook which does not yet have the section.
         """
-        if not self.target_sheet("Справочник", create=False):
-            return MANAGER_NAMES
-        rows = self.values("'Справочник'!H1:H100")
+        if self._manager_names_cache is not None:
+            return self._manager_names_cache
+        try:
+            if not self.target_sheet("Справочник", create=False):
+                self._manager_names_cache = MANAGER_NAMES
+                return self._manager_names_cache
+            rows = self.values("'Справочник'!H1:H100")
+        except SheetsError as error:
+            # The choices are part of the deployed business configuration too.
+            # A transient read timeout in the editable reference tab must not
+            # stop the daily tender queue or manager-copy synchronization.
+            LOG.warning("Manager reference unavailable; using configured fallback: %s", error)
+            self._manager_names_cache = MANAGER_NAMES
+            return self._manager_names_cache
         heading = next(
             (index for index, row in enumerate(rows) if row and str(row[0]).strip() == "Менеджеры"),
             None,
@@ -250,7 +262,8 @@ class GoogleSheets:
             names.append(name)
         if not names:
             raise SheetsError("Reference manager list is empty")
-        return list(dict.fromkeys(names))
+        self._manager_names_cache = list(dict.fromkeys(names))
+        return self._manager_names_cache
 
     def sync_manager_ai_analysis(self):
         """Append new AI results to the manager workbook without touching its work.
