@@ -48,7 +48,14 @@ install -m 0644 "$release/deploy/tender-search-deep-scan.timer" /etc/systemd/sys
 systemctl daemon-reload
 systemctl enable --now tender-search.timer
 systemctl enable --now tender-search-manager-sync.timer
-systemctl enable --now tender-search-document-archive.timer
+# Do not silently resume Drive downloads when an operator has paused them to
+# protect storage.  The current enabled/disabled choice is deliberate and
+# survives each code deployment.
+if systemctl is-enabled --quiet tender-search-document-archive.timer; then
+  systemctl enable --now tender-search-document-archive.timer
+else
+  systemctl disable --now tender-search-document-archive.timer
+fi
 systemctl enable --now tender-search-deep-scan.timer
 printf '%s\n' "$sha" > "$ROOT/shared/deployed-sha.next"
 mv -f "$ROOT/shared/deployed-sha.next" "$ROOT/shared/deployed-sha"
