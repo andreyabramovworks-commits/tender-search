@@ -1008,7 +1008,10 @@ class GoogleSheets:
         if not self.target_sheet(title):
             self._write_reference(defaults)
             return defaults
-        rows = self.values("'Справочник'!A1:J1000")
+        # The editable reference normally has only a few hundred populated
+        # rows.  Avoid asking Sheets to materialise an unused 1,000-row tail
+        # during every operational command.
+        rows = self.populated_values("'Справочник'", "J", max_rows=500)
         if not rows or not any(rows[0]):
             self._write_reference(defaults)
             return defaults
