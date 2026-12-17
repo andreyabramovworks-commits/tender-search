@@ -270,6 +270,29 @@ class GoogleSheets:
             )
         return rows
 
+    def manager_ai_rows(self):
+        """Read the manager-sync fields without evidence/link payloads.
+
+        Column S can contain many full Google Drive URLs.  It is deliberately
+        sourced from «Документы» during sync, so fetching it from every source
+        AI row is redundant and makes a normal manager refresh unreliable.
+        """
+        rows = self.populated_values("'AI-анализ'", "I")
+        if not rows or rows[0] != AI_ANALYSIS_HEADERS[:9]:
+            raise SheetsError("AI analysis headers differ; refusing manager sync")
+        last_row = len(rows)
+        details = self.values(f"'AI-анализ'!J1:R{last_row}")
+        categories = self.values(f"'AI-анализ'!T1:T{last_row}")
+        access = self.values(f"'AI-анализ'!U1:U{last_row}")
+        merged = []
+        for index, core in enumerate(rows):
+            tail = details[index] if index < len(details) else []
+            category = categories[index][0] if index < len(categories) and categories[index] else ""
+            manual_access = access[index][0] if index < len(access) and access[index] else ""
+            merged.append(list(core) + list(tail) + ["", category, manual_access])
+        merged[0] = AI_ANALYSIS_HEADERS
+        return merged
+
     def manager_names(self):
         """Read the editable manager list from the reference tab.
 
@@ -322,9 +345,7 @@ class GoogleSheets:
         # Apply the current manager dropdown choices to the source sheet too;
         # its header may predate a newly introduced decision.
         self.ensure_ai_analysis()
-        source_rows = self.populated_values("'AI-анализ'", "U")
-        if not source_rows or source_rows[0] != AI_ANALYSIS_HEADERS:
-            raise SheetsError("Source AI analysis headers differ; refusing manager sync")
+        source_rows = self.manager_ai_rows()
         self.ensure_prospective_format()
         # This is a permanent shortlist, not another operating queue.  Capture
         # the selection before the normal visibility logic hides expired rows.
@@ -333,8 +354,8 @@ class GoogleSheets:
         target = GoogleSheets(self.settings, session=self.session, spreadsheet_id=target_id)
         target._ensure_manager_ai_layout(manager_names)
         target.ensure_crm_status_column()
-        target_rows = target.populated_values("'AI-анализ'", "U")
-        if not target_rows or target_rows[0] != AI_ANALYSIS_HEADERS:
+        target_rows = target.populated_values("'AI-анализ'", "I")
+        if not target_rows or target_rows[0] != AI_ANALYSIS_HEADERS[:9]:
             raise SheetsError("Manager AI analysis headers differ; refusing manager sync")
         # The manager workbook is deliberately narrower: it contains only
         # tenders worth a human decision on their first arrival.  Existing
