@@ -1,0 +1,11 @@
+[Unit]
+Description=Keep AI queue recoverable throughout the workday
+
+[Timer]
+OnCalendar=*-*-* *:07:00 Europe/Moscow
+OnCalendar=*-*-* *:37:00 Europe/Moscow
+Persistent=true
+Unit=tender-search-ai-queue-recovery.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,13 @@
+[Unit]
+Description=Restore Tender Search AI queue after transient Sheets failures
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/tender-search/bin/ai-queue-recovery.sh
+Restart=on-failure
+RestartSec=3min
+TimeoutStartSec=15min
+UMask=0077
