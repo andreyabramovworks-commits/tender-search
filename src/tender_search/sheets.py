@@ -7,6 +7,7 @@ from urllib.parse import quote, urlencode
 from zoneinfo import ZoneInfo
 
 from google.auth.transport.requests import AuthorizedSession
+from google.oauth2.credentials import Credentials as UserCredentials
 from google.oauth2.service_account import Credentials
 
 from .model import HEADERS, sheet_row
@@ -195,9 +196,19 @@ class GoogleSheets:
         if not self.spreadsheet_id:
             raise SheetsError("GOOGLE_SPREADSHEET_ID is missing")
         if session is None:
-            credentials = Credentials.from_service_account_file(
-                str(settings.google_credentials_file), scopes=["https://www.googleapis.com/auth/spreadsheets"]
-            )
+            # Use the owner's refreshable OAuth token when available.  It is
+            # already used by Drive archival and keeps Sheets and Drive under
+            # the same Google identity; the service account remains a safe
+            # unattended fallback for installations without that token.
+            if settings.google_drive_oauth_token_file.exists():
+                credentials = UserCredentials.from_authorized_user_file(
+                    str(settings.google_drive_oauth_token_file),
+                    scopes=["https://www.googleapis.com/auth/drive"],
+                )
+            else:
+                credentials = Credentials.from_service_account_file(
+                    str(settings.google_credentials_file), scopes=["https://www.googleapis.com/auth/spreadsheets"]
+                )
             session = AuthorizedSession(credentials)
         self.session = session
         self.base = "https://sheets.googleapis.com/v4/spreadsheets/" + self.spreadsheet_id
