@@ -78,13 +78,14 @@ URL_PATTERN = re.compile(r"https?://[^\s<>'\"]+", re.I)
 # accept a TLS connection but never send a response.  Requests then waits for
 # its read timeout although the same call succeeds over IPv4 immediately.
 # Keep the override deliberately narrow: it affects only the Sheets endpoint,
-# leaving TenderLand and every other destination untouched.
+# including the OAuth token refresh needed by that API, while leaving
+# TenderLand and every other destination untouched.
 _ORIGINAL_GETADDRINFO = socket.getaddrinfo
 
 
 def _sheets_ipv4_first(host, *args, **kwargs):
     addresses = _ORIGINAL_GETADDRINFO(host, *args, **kwargs)
-    if str(host).lower() != "sheets.googleapis.com":
+    if str(host).lower() not in {"sheets.googleapis.com", "oauth2.googleapis.com"}:
         return addresses
     ipv4 = [item for item in addresses if item[0] == socket.AF_INET]
     return ipv4 or addresses
