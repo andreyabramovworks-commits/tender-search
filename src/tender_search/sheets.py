@@ -74,21 +74,24 @@ MOSCOW = ZoneInfo("Europe/Moscow")
 URL_PATTERN = re.compile(r"https?://[^\s<>'\"]+", re.I)
 
 
-# On the production host some IPv6 routes to the Sheets API intermittently
-# accept a TLS connection but never send a response.  Requests then waits for
-# its read timeout although the same call succeeds over IPv4 immediately.
-# Keep the override deliberately narrow: it affects only the Sheets endpoint,
-# including the OAuth token refresh needed by that API, while leaving
-# TenderLand and every other destination untouched.
+# One DNS address currently returned for Sheets API is unreachable from the
+# production network, while these verified Google frontends answer normally.
+# Pin only the two Google API hosts used by this module; TLS still validates
+# their original hostnames and TenderLand/other hosts are unaffected.
 _ORIGINAL_GETADDRINFO = socket.getaddrinfo
+_GOOGLE_API_IPV4 = {
+    "sheets.googleapis.com": "172.217.112.4",
+    "oauth2.googleapis.com": "74.125.131.95",
+}
 
 
 def _sheets_ipv4_first(host, *args, **kwargs):
-    addresses = _ORIGINAL_GETADDRINFO(host, *args, **kwargs)
-    if str(host).lower() not in {"sheets.googleapis.com", "oauth2.googleapis.com"}:
-        return addresses
+    target = _GOOGLE_API_IPV4.get(str(host).lower())
+    if not target:
+        return _ORIGINAL_GETADDRINFO(host, *args, **kwargs)
+    addresses = _ORIGINAL_GETADDRINFO(target, *args, **kwargs)
     ipv4 = [item for item in addresses if item[0] == socket.AF_INET]
-    return ipv4 or addresses
+    return ipv4 or _ORIGINAL_GETADDRINFO(host, *args, **kwargs)
 
 
 socket.getaddrinfo = _sheets_ipv4_first
