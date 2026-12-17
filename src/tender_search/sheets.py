@@ -2,6 +2,7 @@ import re
 import logging
 import socket
 import time
+from itertools import count
 from datetime import UTC, date, datetime, timedelta
 from urllib.parse import quote, urlencode
 from zoneinfo import ZoneInfo
@@ -80,16 +81,29 @@ URL_PATTERN = re.compile(r"https?://[^\s<>'\"]+", re.I)
 # Pin only the two Google API hosts used by this module; TLS still validates
 # their original hostnames and TenderLand/other hosts are unaffected.
 _ORIGINAL_GETADDRINFO = socket.getaddrinfo
+# These addresses were individually verified from production.  Rotating them
+# matters: a single Google frontend can accept a TCP connection but stall on a
+# Sheets response.  Never include 172.217.118.4 here: it does not connect from
+# the production host.
 _GOOGLE_API_IPV4 = {
-    "sheets.googleapis.com": "172.217.112.4",
+    "sheets.googleapis.com": (
+        "172.217.112.4", "172.217.113.4", "172.217.114.4",
+        "172.217.115.4", "172.217.116.4", "172.217.117.4",
+        "172.217.119.4",
+    ),
     "oauth2.googleapis.com": "74.125.131.95",
 }
+_GOOGLE_API_IPV4_CYCLE = count()
 
 
 def _sheets_ipv4_first(host, *args, **kwargs):
-    target = _GOOGLE_API_IPV4.get(str(host).lower())
-    if not target:
+    targets = _GOOGLE_API_IPV4.get(str(host).lower())
+    if not targets:
         return _ORIGINAL_GETADDRINFO(host, *args, **kwargs)
+    target = (
+        targets[next(_GOOGLE_API_IPV4_CYCLE) % len(targets)]
+        if isinstance(targets, tuple) else targets
+    )
     addresses = _ORIGINAL_GETADDRINFO(target, *args, **kwargs)
     ipv4 = [item for item in addresses if item[0] == socket.AF_INET]
     return ipv4 or _ORIGINAL_GETADDRINFO(host, *args, **kwargs)
@@ -217,10 +231,24 @@ class GoogleSheets:
     def request(self, path="", method="GET", data=None, retry=True):
         attempts = SHEETS_REQUEST_ATTEMPTS if retry else 1
         for attempt in range(attempts):
+            # Do not reuse a connection that was routed to a Google frontend
+            # which has already stalled.  A close also makes the rotating DNS
+            # shim above take effect for the next retry.
+            if attempt:
+                closer = getattr(self.session, "close", None)
+                if callable(closer):
+                    closer()
             try:
-                response = self.session.request(
-                    method, self.base + path, json=data, timeout=SHEETS_REQUEST_TIMEOUT_SECONDS
-                )
+                request_args = {
+                    "json": data,
+                    "timeout": SHEETS_REQUEST_TIMEOUT_SECONDS,
+                }
+                # The small in-memory transport used in unit tests purposely
+                # implements only the public arguments we need.  Real
+                # requests/AuthorizedSession instances have ``headers``.
+                if hasattr(self.session, "headers"):
+                    request_args["headers"] = {"Connection": "close"}
+                response = self.session.request(method, self.base + path, **request_args)
             except Exception as error:
                 if not retry or attempt == attempts - 1:
                     raise SheetsError("Google Sheets network/auth error") from error
