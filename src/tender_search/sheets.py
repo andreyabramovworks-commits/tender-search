@@ -1507,17 +1507,18 @@ class GoogleSheets:
             if str(tender_id).strip()
         ))
         retained_id_set = set(retained_ids)
-        rows = self.populated_values("'AI-анализ'", "U")
-        if rows and any(rows[0]) and rows[0] != AI_ANALYSIS_HEADERS:
+        # Queue maintenance only decides which row IDs to retain or remove.
+        # Reading J:U pulls large AI narratives and document evidence without
+        # using any of it, and was the dominant source of Sheets timeouts.
+        rows = self.populated_values("'AI-анализ'", "A")
+        if rows and any(rows[0]) and str(rows[0][0]).strip() != AI_ANALYSIS_HEADERS[0]:
             raise SheetsError("AI analysis headers differ; refusing to delete rows")
         kept_ids, removal_rows = set(), []
         for row_index, row in enumerate(rows[1:], start=2):
             tender_id = str(row[0]).strip() if row else ""
             if not tender_id:
-                if not any(str(value).strip() for value in row):
-                    removal_rows.append(row_index)
-                    continue
-                raise SheetsError(f"AI row {row_index} has data but no TenderLand ID")
+                removal_rows.append(row_index)
+                continue
             if tender_id not in retained_id_set or tender_id in kept_ids:
                 removal_rows.append(row_index)
                 continue
