@@ -1,5 +1,6 @@
 import re
 import logging
+import socket
 import time
 from datetime import UTC, date, datetime, timedelta
 from urllib.parse import quote, urlencode
@@ -71,6 +72,25 @@ MANAGER_NAMES = [
 CRM_STATUS_HEADER = "Статус CRM"
 MOSCOW = ZoneInfo("Europe/Moscow")
 URL_PATTERN = re.compile(r"https?://[^\s<>'\"]+", re.I)
+
+
+# On the production host some IPv6 routes to the Sheets API intermittently
+# accept a TLS connection but never send a response.  Requests then waits for
+# its read timeout although the same call succeeds over IPv4 immediately.
+# Keep the override deliberately narrow: it affects only the Sheets endpoint,
+# leaving TenderLand and every other destination untouched.
+_ORIGINAL_GETADDRINFO = socket.getaddrinfo
+
+
+def _sheets_ipv4_first(host, *args, **kwargs):
+    addresses = _ORIGINAL_GETADDRINFO(host, *args, **kwargs)
+    if str(host).lower() != "sheets.googleapis.com":
+        return addresses
+    ipv4 = [item for item in addresses if item[0] == socket.AF_INET]
+    return ipv4 or addresses
+
+
+socket.getaddrinfo = _sheets_ipv4_first
 
 
 def missing_manager_ai_fields(source_row, manager_row):
