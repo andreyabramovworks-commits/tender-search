@@ -814,21 +814,18 @@ def main():
             ), ensure_ascii=False))
         elif args.command == "clean-ai-analysis":
             sheets = GoogleSheets(settings)
-            reference = sheets.reference({
-                "keywords": settings.reference_keywords(),
-                "rules": [
-                    dict(zip(("id", "priority", "bucket", "name", "all", "any", "reason"), row))
-                    for row in default_rules()
-                ],
-            })
-            records = store.records()
-            all_direct = direct_records(records, reference["rules"])
-            active_direct = active_direct_records(
-                records, reference["rules"], getattr(settings, "min_remaining_hours", 24)
-            )
+            # This repair command intentionally consumes the already curated
+            # live queue.  It must still work when a transient Sheets outage
+            # affects the editable reference tab; the daily collection is the
+            # only operation that needs filters to build «Тендеры».
+            active_ids = [
+                str(row[0]).strip()
+                for row in sheets.values("'Тендеры'!A2:A500")
+                if row and str(row[0]).strip()
+            ]
             print(json.dumps(sheets.clean_ai_analysis(
-                tender_ids=[record["id"] for record in active_direct],
-                retained_ids=[record["id"] for record in all_direct],
+                tender_ids=active_ids,
+                retained_ids=active_ids,
             ), ensure_ascii=False))
         elif args.command == "sync-manager-ai":
             sheets = GoogleSheets(settings)
