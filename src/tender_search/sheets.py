@@ -19,8 +19,11 @@ LOG = logging.getLogger("tender-search")
 # A Sheets outage must not monopolise the single Tender Search lock for several
 # minutes.  Scheduled tasks retry on their next interval; these bounded retries
 # are enough for ordinary transient connection resets.
-SHEETS_REQUEST_ATTEMPTS = 3
-SHEETS_REQUEST_TIMEOUT_SECONDS = 20
+# The production route occasionally blackholes an individual request.  Short,
+# independently routed attempts recover far more often than waiting a minute on
+# one dead Google frontend, while still putting a finite bound on a run.
+SHEETS_REQUEST_ATTEMPTS = 8
+SHEETS_REQUEST_TIMEOUT_SECONDS = 8
 
 
 class SheetsError(RuntimeError):
@@ -257,7 +260,7 @@ class GoogleSheets:
             except Exception as error:
                 if not retry or attempt == attempts - 1:
                     raise SheetsError("Google Sheets network/auth error") from error
-                time.sleep(2**attempt)
+                time.sleep(min(2**attempt, 8))
                 continue
             if response.status_code < 400:
                 return response.json()
