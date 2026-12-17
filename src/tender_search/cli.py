@@ -820,7 +820,7 @@ def main():
             # only operation that needs filters to build «Тендеры».
             active_ids = [
                 str(row[0]).strip()
-                for row in sheets.values("'Тендеры'!A2:A500")
+                for row in sheets.column_values("'Тендеры'", "A", start_row=2)
                 if row and str(row[0]).strip()
             ]
             print(json.dumps(sheets.clean_ai_analysis(

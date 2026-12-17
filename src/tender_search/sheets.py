@@ -270,6 +270,25 @@ class GoogleSheets:
     def values(self, a1):
         return self.request("/values/" + quote(a1, safe="")).get("values", [])
 
+    def column_values(self, sheet_prefix, column, start_row=1, end_row=500, chunk_size=75):
+        """Read an ID column in small, independently retryable pages.
+
+        Some production Google frontends time out on a 500-row range request
+        even though the same small range succeeds.  IDs are the only data
+        needed to keep the AI register in sync, so page them rather than
+        letting one oversized read block the entire daily workflow.
+        """
+        result = []
+        for first in range(start_row, end_row + 1, chunk_size):
+            last = min(first + chunk_size - 1, end_row)
+            rows = self.values(f"{sheet_prefix}!{column}{first}:{column}{last}")
+            result.extend(rows)
+            if len(rows) < last - first + 1:
+                # Values API omits only trailing empty cells.  There cannot be
+                # another populated ID after that point in operating sheets.
+                break
+        return result
+
     def populated_row_count(self, sheet_prefix, max_rows=1000):
         """Return the last row with a TenderLand ID in column A.
 
@@ -1573,7 +1592,7 @@ class GoogleSheets:
         # Queue maintenance only decides which row IDs to retain or remove.
         # Reading J:U pulls large AI narratives and document evidence without
         # using any of it, and was the dominant source of Sheets timeouts.
-        rows = self.populated_values("'AI-анализ'", "A")
+        rows = self.column_values("'AI-анализ'", "A")
         if rows and any(rows[0]) and str(rows[0][0]).strip() != AI_ANALYSIS_HEADERS[0]:
             raise SheetsError("AI analysis headers differ; refusing to delete rows")
         kept_ids, removal_rows = set(), []
