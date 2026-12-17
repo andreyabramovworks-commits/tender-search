@@ -210,18 +210,23 @@ class GoogleSheets:
         if not self.spreadsheet_id:
             raise SheetsError("GOOGLE_SPREADSHEET_ID is missing")
         if session is None:
-            # Use the owner's refreshable OAuth token when available.  It is
-            # already used by Drive archival and keeps Sheets and Drive under
-            # the same Google identity; the service account remains a safe
-            # unattended fallback for installations without that token.
-            if settings.google_drive_oauth_token_file.exists():
+            # Sheets must use the dedicated service identity.  Drive OAuth is
+            # intentionally separate: an owner refresh token can intermittently
+            # require a second Google endpoint before every Sheets request,
+            # turning a temporary token timeout into a blocked daily queue.
+            # The service account has explicit access to both workbooks and is
+            # designed for unattended server jobs.
+            try:
+                credentials = Credentials.from_service_account_file(
+                    str(settings.google_credentials_file), scopes=["https://www.googleapis.com/auth/spreadsheets"]
+                )
+            except OSError:
+                # Local developer installations may only have the owner OAuth
+                # token; retain that documented fallback without using it in
+                # production where the service identity is configured.
                 credentials = UserCredentials.from_authorized_user_file(
                     str(settings.google_drive_oauth_token_file),
                     scopes=["https://www.googleapis.com/auth/drive"],
-                )
-            else:
-                credentials = Credentials.from_service_account_file(
-                    str(settings.google_credentials_file), scopes=["https://www.googleapis.com/auth/spreadsheets"]
                 )
             session = AuthorizedSession(credentials)
         self.session = session
