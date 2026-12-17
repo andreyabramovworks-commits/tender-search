@@ -294,6 +294,22 @@ class GoogleSheets:
                 break
         return result
 
+    def paged_values(self, sheet_prefix, first_column, last_column, max_rows=500, chunk_size=50):
+        """Read a working register in short pages, retaining row alignment.
+
+        A complete rich-text AI register can make Google's API stall on a
+        single 500-row request.  The pages are independent, so an otherwise
+        healthy sync is not lost to that transport limitation.
+        """
+        result = []
+        for first in range(1, max_rows + 1, chunk_size):
+            last = min(first + chunk_size - 1, max_rows)
+            rows = self.values(f"{sheet_prefix}!{first_column}{first}:{last_column}{last}")
+            result.extend(rows)
+            if len(rows) < last - first + 1:
+                break
+        return result
+
     def populated_row_count(self, sheet_prefix, max_rows=1000):
         """Return the last row with a TenderLand ID in column A.
 
@@ -329,13 +345,13 @@ class GoogleSheets:
         sourced from «Документы» during sync, so fetching it from every source
         AI row is redundant and makes a normal manager refresh unreliable.
         """
-        rows = self.populated_values("'AI-анализ'", "I")
+        rows = self.paged_values("'AI-анализ'", "A", "I")
         if not rows or rows[0] != AI_ANALYSIS_HEADERS[:9]:
             raise SheetsError("AI analysis headers differ; refusing manager sync")
         last_row = len(rows)
-        details = self.values(f"'AI-анализ'!J1:R{last_row}")
-        categories = self.values(f"'AI-анализ'!T1:T{last_row}")
-        access = self.values(f"'AI-анализ'!U1:U{last_row}")
+        details = self.paged_values("'AI-анализ'", "J", "R", max_rows=last_row)
+        categories = self.paged_values("'AI-анализ'", "T", "T", max_rows=last_row)
+        access = self.paged_values("'AI-анализ'", "U", "U", max_rows=last_row)
         merged = []
         for index, core in enumerate(rows):
             tail = details[index] if index < len(details) else []
@@ -406,7 +422,7 @@ class GoogleSheets:
         target = GoogleSheets(self.settings, session=self.session, spreadsheet_id=target_id)
         target._ensure_manager_ai_layout(manager_names)
         target.ensure_crm_status_column()
-        target_rows = target.populated_values("'AI-анализ'", "I")
+        target_rows = target.paged_values("'AI-анализ'", "A", "I")
         if not target_rows or target_rows[0] != AI_ANALYSIS_HEADERS[:9]:
             raise SheetsError("Manager AI analysis headers differ; refusing manager sync")
         # The manager workbook is deliberately narrower: it contains only
