@@ -1579,7 +1579,8 @@ class GoogleSheets:
                 ]
             },
         )
-        self._refresh_ai_registry_fields()
+        last_row = max(2, len(kept_ids) + len(missing_ids) + 1)
+        self._refresh_ai_registry_fields(last_row)
         perspectives = self.sync_perspective_register()
         visibility = self.set_ai_visibility(tender_id_set)
         return {
@@ -1590,13 +1591,13 @@ class GoogleSheets:
             "visibility": visibility,
         }
 
-    def _set_tab_visibility(self, title, visible_ids):
+    def _set_tab_visibility(self, title, visible_ids, max_rows=10000):
         """Hide non-active tender rows while retaining their existing formatting."""
         visible_ids = {str(tender_id) for tender_id in visible_ids}
         sheet = self.target_sheet(title, create=False)
         if not sheet:
             return {"hidden": 0, "shown": 0}
-        rows = self.values("'" + title.replace("'", "''") + "'!A2:A10000")
+        rows = self.values("'" + title.replace("'", "''") + f"'!A2:A{max_rows}")
         hide, show = [], []
         for row_number, row in enumerate(rows, start=2):
             if not row or not str(row[0]).strip():
@@ -1623,7 +1624,7 @@ class GoogleSheets:
 
     def set_ai_visibility(self, visible_ids):
         """Hide AI rows which are no longer eligible for analysis."""
-        return self._set_tab_visibility("AI-анализ", visible_ids)
+        return self._set_tab_visibility("AI-анализ", visible_ids, max_rows=500)
 
     def set_review_visibility(self, visible_ids):
         """Hide expired rows in the three review queues without deleting history."""
@@ -1634,7 +1635,7 @@ class GoogleSheets:
             result["shown"] += outcome["shown"]
         return result
 
-    def _refresh_ai_registry_fields(self):
+    def _refresh_ai_registry_fields(self, last_row=500):
         """Fill the non-AI part of the queue directly from the source tabs.
 
         These columns are intentionally formulas rather than copied values: a
@@ -1644,7 +1645,7 @@ class GoogleSheets:
         ``Документы!F``; the analyst must not overwrite it with prose.
         """
         prefix = "'AI-анализ'"
-        for cell_range in ("B2:F1000", "L2:M1000", "S2:T1000"):
+        for cell_range in (f"B2:F{last_row}", f"L2:M{last_row}", f"S2:T{last_row}"):
             self.request("/values/" + quote(prefix + "!" + cell_range, safe="") + ":clear", "POST", {})
         formulas = [
             [
@@ -1669,19 +1670,19 @@ class GoogleSheets:
                 ]]},
             ]},
         )
-        self.format_ai_document_links()
+        self.format_ai_document_links(last_row)
 
     def refresh_ai_registry_fields(self):
         """Refresh document evidence after an archive pass without rerunning AI."""
         self._refresh_ai_registry_fields()
 
-    def format_ai_document_links(self):
+    def format_ai_document_links(self, last_row=500):
         """Make every document URL in S short, separate and clickable."""
         sheet = self.target_sheet("AI-анализ", create=False)
         if not sheet:
             return
         try:
-            rows = self.values("'AI-анализ'!S2:S1000")
+            rows = self.values(f"'AI-анализ'!S2:S{last_row}")
             requests = []
             for row_index, row in enumerate(rows, start=1):
                 value = row[0] if row else ""
