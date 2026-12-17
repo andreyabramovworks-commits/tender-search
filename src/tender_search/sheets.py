@@ -1522,25 +1522,25 @@ class GoogleSheets:
                 removal_rows.append(row_index)
                 continue
             kept_ids.add(tender_id)
-        for row_index in reversed(removal_rows):
-            self.request(
-                ":batchUpdate",
-                "POST",
+        # Delete from bottom to top in bounded batches.  A separate HTTPS
+        # request per stale row made a routine queue refresh take minutes and
+        # multiplied the chance of a transient Sheets timeout.
+        descending_removals = list(reversed(removal_rows))
+        for offset in range(0, len(descending_removals), 100):
+            requests = [
                 {
-                    "requests": [
-                        {
-                            "deleteDimension": {
-                                "range": {
-                                    "sheetId": ai_sheet["sheetId"],
-                                    "dimension": "ROWS",
-                                    "startIndex": row_index - 1,
-                                    "endIndex": row_index,
-                                }
-                            }
+                    "deleteDimension": {
+                        "range": {
+                            "sheetId": ai_sheet["sheetId"],
+                            "dimension": "ROWS",
+                            "startIndex": row_index - 1,
+                            "endIndex": row_index,
                         }
-                    ]
-                },
-            )
+                    }
+                }
+                for row_index in descending_removals[offset: offset + 100]
+            ]
+            self.request(":batchUpdate", "POST", {"requests": requests})
         missing_ids = [tender_id for tender_id in tender_ids if tender_id not in kept_ids]
         if missing_ids:
             start_row = len(kept_ids) + 2
