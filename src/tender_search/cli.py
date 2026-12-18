@@ -358,10 +358,10 @@ def refresh_without_search(settings):
                 summary["documents"] = {"error": type(error).__name__}
         finally:
             client.close()
-        summary["ai_analysis"] = sheets.clean_ai_analysis(
-            tender_ids=[record["id"] for record in active_direct],
-            retained_ids=[record["id"] for record in all_direct],
-        )
+        # Temporary operating mode: managers must receive current tenders
+        # immediately, rather than waiting for an AI queue and its analysis.
+        # The direct sync leaves every AI field blank for new rows.
+        summary["manager_copy"] = sheets.sync_manager_from_tenders()
         return summary
     finally:
         store.close()
@@ -528,23 +528,18 @@ def run(settings, args):
                     # The scheduled archive pass retries documents later.
                     LOG.error("Document registry update failed; continuing with AI queue: %s", error)
                     summary["documents"] = {"error": type(error).__name__}
-                # Keep the AI sheet as a complete, compact queue of the
-                # current direct tenders.  This also refreshes the automatic
-                # TenderLand fields and `Документы!F` links before the 09:20
-                # AI review starts.
-                LOG.info("PANEL_STAGE|6|6|Обновление очереди AI-анализа")
+                # Temporary operating mode: no AI queue is made here.  New
+                # active tenders go directly to the manager copy with the
+                # tender facts and document links that are already available.
+                LOG.info("PANEL_STAGE|6|6|Прямая передача менеджерам")
                 try:
-                    summary["ai_analysis"] = sheets.clean_ai_analysis(
-                        tender_ids=[record["id"] for record in active_records],
-                        retained_ids=[record["id"] for record in all_direct],
-                    )
+                    summary["manager_copy"] = sheets.sync_manager_from_tenders()
                 except SheetsError as error:
                     # Collection and distribution have already succeeded.  A
-                    # temporary Sheets timeout must not mark the whole daily
-                    # search as failed or discard its tender results.  The
-                    # next queue refresh retries this isolated publication.
-                    LOG.error("AI queue update failed; retaining search results: %s", error)
-                    summary["ai_analysis"] = {"error": type(error).__name__}
+                    # later direct manager sync can safely retry an isolated
+                    # Sheets transport error because it is ID-idempotent.
+                    LOG.error("Direct manager sync failed; retaining search results: %s", error)
+                    summary["manager_copy"] = {"error": type(error).__name__}
             summary["synced"] = True
     except Exception as error:
         # No credential-bearing response bodies/tracebacks in routine logs.
@@ -616,6 +611,7 @@ def main():
     sub.add_parser("sync-queues")
     sub.add_parser("clean-ai-analysis")
     sub.add_parser("sync-manager-ai")
+    sub.add_parser("sync-manager-tenders")
     sub.add_parser("sync-manager-visibility")
     sub.add_parser("refresh-workflow")
     collect_documents = sub.add_parser("collect-documents")
@@ -830,6 +826,9 @@ def main():
         elif args.command == "sync-manager-ai":
             sheets = GoogleSheets(settings)
             print(json.dumps(sheets.sync_manager_ai_analysis(), ensure_ascii=False))
+        elif args.command == "sync-manager-tenders":
+            sheets = GoogleSheets(settings)
+            print(json.dumps(sheets.sync_manager_from_tenders(), ensure_ascii=False))
         elif args.command == "sync-manager-visibility":
             sheets = GoogleSheets(settings)
             print(json.dumps(sheets.sync_manager_ai_visibility(), ensure_ascii=False))

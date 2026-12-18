@@ -600,6 +600,94 @@ class GoogleSheets:
             "crm_history": crm_history,
         }
 
+    def sync_manager_from_tenders(self):
+        """Temporarily feed the manager copy directly from ``Тендеры``.
+
+        This is deliberately append-only.  It is useful while AI analysis is
+        paused: a manager receives the procurement facts and any already
+        published document links, but no invented AI conclusion.  Columns G,
+        H and K remain human-owned and AI columns I:J, N:R and U are blank for
+        a new row.  Existing manager rows are never modified.
+        """
+        target_id = self.settings.manager_spreadsheet_id
+        if not target_id:
+            return {"enabled": False, "appended": 0, "existing": 0}
+
+        tender_rows = self.populated_values("'Тендеры'", "T", max_rows=500)
+        if not tender_rows or tender_rows[0] != HEADERS[:20]:
+            raise SheetsError("Tender headers differ; refusing direct manager sync")
+
+        # The document registry is optional during the temporary no-AI mode.
+        # A missing/empty registry must not prevent managers seeing a tender.
+        try:
+            document_links = {
+                str(row[0]).strip(): (row[5] if len(row) > 5 else "")
+                for row in self.values("'Документы'!A2:F10000")
+                if row and str(row[0]).strip()
+            }
+        except SheetsError:
+            document_links = {}
+
+        manager_names = self.manager_names()
+        target = GoogleSheets(self.settings, session=self.session, spreadsheet_id=target_id)
+        target._ensure_manager_ai_layout(manager_names)
+        target.ensure_crm_status_column()
+        target_rows = target.paged_values("'AI-анализ'", "A", "A")
+        existing_ids = {
+            str(row[0]).strip() for row in target_rows[1:]
+            if row and str(row[0]).strip()
+        }
+
+        additions = []
+        active_ids = set()
+        for source in tender_rows[1:]:
+            source = list(source) + [""] * (20 - len(source))
+            tender_id = str(source[0]).strip()
+            if not tender_id or not submission_deadline_has_required_time(source[18]):
+                continue
+            active_ids.add(tender_id)
+            if tender_id in existing_ids:
+                continue
+            row = [""] * len(AI_ANALYSIS_HEADERS)
+            row[0] = tender_id
+            row[1] = source[1]      # Название
+            row[2] = source[18]     # Окончание подачи
+            row[3] = price_as_number(source[13])
+            tenderland_url = source[4] or f"https://tenderland.ru/Entity/Tender?id={tender_id}"
+            row[4] = f'=HYPERLINK("{tenderland_url}";"{tenderland_url}")'
+            source_url = source[5]
+            row[5] = f'=HYPERLINK("{source_url}";"{source_url}")' if source_url else ""
+            row[11] = source[15]    # Место исполнения
+            row[12] = source[19]    # Срок исполнения
+            row[18] = document_links.get(tender_id, "")
+            row[19] = source[6]     # Категории
+            additions.append(row)
+            existing_ids.add(tender_id)
+
+        if additions:
+            last_real_row = max(
+                (number for number, row in enumerate(target_rows[1:], start=2)
+                 if row and str(row[0]).strip()),
+                default=1,
+            )
+            start, end = last_real_row + 1, last_real_row + len(additions)
+            target.request(
+                "/values:batchUpdate", "POST",
+                {"valueInputOption": "USER_ENTERED", "data": [
+                    {"range": f"'AI-анализ'!A{start}:U{end}", "values": additions}
+                ]},
+            )
+        target.format_ai_price_column()
+        target.format_ai_document_links()
+        visibility = target._set_tab_visibility("AI-анализ", active_ids, max_rows=1000)
+        return {
+            "enabled": True,
+            "appended": len(additions),
+            "existing": len(existing_ids) - len(additions),
+            "active": len(active_ids),
+            "visibility": visibility,
+        }
+
     def sync_crm_success_history(self, manager_sheet=None):
         """Append each confirmed manager-CRM transfer to a permanent main-sheet log."""
         manager_sheet = manager_sheet or GoogleSheets(
