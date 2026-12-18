@@ -1,5 +1,5 @@
 [Unit]
-Description=Append new AI analyses to the manager workbook
+Description=Append current tenders directly to the manager workbook
 Requires=docker.service
 After=docker.service network-online.target
 Wants=network-online.target

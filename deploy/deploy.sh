@@ -51,7 +51,9 @@ install -m 0644 "$release/deploy/tender-search-deep-scan.timer" /etc/systemd/sys
 systemctl daemon-reload
 systemctl enable --now tender-search.timer
 systemctl enable --now tender-search-manager-sync.timer
-systemctl enable --now tender-search-ai-queue-recovery.timer
+# AI is deliberately paused in the temporary direct-manager mode.  Keep the
+# unit files available for a later switch-back, but never create a new queue.
+systemctl disable --now tender-search-ai-queue-recovery.timer || true
 # Do not silently resume Drive downloads when an operator has paused them to
 # protect storage.  The current enabled/disabled choice is deliberate and
 # survives each code deployment.
